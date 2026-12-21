@@ -1,0 +1,6 @@
+node_modules/
+dist-scripts/
+output/
+logs/
+ecosystem.config.js
+.env
