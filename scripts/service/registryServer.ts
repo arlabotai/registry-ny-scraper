@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'crypto';
 import * as http from 'http';
+import { REGISTRY_URL } from '../registry/cli';
 import { ServiceConfig } from './config';
 import { ConnectionWatchdog } from './connectionWatchdog';
 import { DailyReport } from './dailyReport';
@@ -10,6 +11,9 @@ const LOG_PREFIX = '[registry-service]';
 const API_KEY_HEADER = 'x-api-key';
 const MAX_BODY_BYTES = 1024 * 1024;
 const REGISTRY_NY_METHOD = /^registryny$/i;
+// A read-only probe: reaches the Registry straight from here, with no watchdog, no VPN move and no log.
+const REACH_PATH = '/reach';
+const REACH_TIMEOUT_MILLISECONDS = 10_000;
 
 class RequestError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -53,6 +57,10 @@ export class RegistryServer {
       const path = (request.url ?? '').split('?')[0];
       if (request.method === 'GET' && path === '/health') {
         await this.sendHealth(response);
+        return;
+      }
+      if (request.method === 'GET' && path === REACH_PATH) {
+        await this.sendReach(request, response);
         return;
       }
       if (request.method === 'POST' && path === '/registry') {
@@ -103,6 +111,40 @@ export class RegistryServer {
       message: 'No connection: the Registry site cannot be reached and the lookups are stopped until it is back.',
       downSince: this.connectionWatchdog.getDownSince()?.toISOString(),
     });
+  }
+
+  // Answers only whether the Registry answers right now, from a request made here. It touches nothing else:
+  // no watchdog, no VPN rotation, no connection-failure log. Any HTTP response counts as reachable.
+  private async sendReach(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    if (!this.isAuthorized(request)) {
+      throw new RequestError(401, 'Unauthorized');
+    }
+    const startedAt = Date.now();
+    const abortController = new AbortController();
+    const timeout = setTimeout(() => abortController.abort(), REACH_TIMEOUT_MILLISECONDS);
+    try {
+      const registryResponse = await fetch(REGISTRY_URL, { signal: abortController.signal, redirect: 'manual' });
+      await registryResponse.body?.cancel();
+      this.send(response, 200, {
+        url: REGISTRY_URL,
+        reachable: true,
+        status: registryResponse.status,
+        milliseconds: Date.now() - startedAt,
+      });
+    } catch (error) {
+      const failure = error as { message?: string; cause?: { code?: string; message?: string } };
+      const reason = abortController.signal.aborted
+        ? `no answer in ${Math.round(REACH_TIMEOUT_MILLISECONDS / 1000)} s`
+        : failure.cause?.code ?? failure.cause?.message ?? failure.message ?? String(error);
+      this.send(response, 200, {
+        url: REGISTRY_URL,
+        reachable: false,
+        error: reason,
+        milliseconds: Date.now() - startedAt,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private async sendCurrentReport(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {

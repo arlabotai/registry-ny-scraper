@@ -2,6 +2,7 @@ import { promises as dns } from 'dns';
 import { EventEmitter, once } from 'events';
 import { setTimeout as pause } from 'timers/promises';
 import { Slack } from 'arla-core';
+import { REGISTRY_URL } from '../registry/cli';
 import { ServiceConfig } from './config';
 import type { ConnectionFailureLog } from './connectionFailureLog';
 import type { SurfsharkController } from './surfshark';
@@ -15,8 +16,7 @@ export const REGISTRY_HOST = 'healthapps.health.ny.gov';
 export const REACHABILITY_URL = 'https://www.gstatic.com/generate_204';
 // A check that passed stands for this long: the lookups of a burst share it instead of checking one each.
 const HEALTHY_FOR_MILLISECONDS = 60_000;
-const NAME_RESOLUTION_LIMIT_MILLISECONDS = 4_000;
-// Longer than the limit above: a first name server that stays silent fails the check even when a second one answers after it.
+// A name server that stays silent this long fails the check even when a second one answers after it.
 const NAME_SERVER_TIMEOUT_MILLISECONDS = 5_000;
 // A failed check is taken again before the lookups are stopped: one slow answer is not an outage.
 const RECHECK_AFTER_MILLISECONDS = 5_000;
@@ -30,10 +30,10 @@ interface FetchFailure extends Error {
 }
 
 /**
- * Checks the PC's own way out to the internet (through the VPN, when one is on) right before a lookup. When the Registry's
- * name does not resolve or the internet is too slow, nothing is restarted: the lookups stop, Slack is told once, and a check
- * a minute waits for the connection to come back. A lookup that asks meanwhile is held here, and with it its place in the worker.
- * What it knows is this process's view of its own connection, so it lives in memory: a restart of the service starts over.
+ * Checks, right before a lookup, that the PC (through the VPN, when one is on) can still reach the Registry. When the Registry
+ * does not answer, nothing is restarted: the lookups stop, Slack is told once, and a check a minute later waits for the
+ * connection to come back. A lookup that asks meanwhile is held here, and with it its place in the worker. What it knows is this
+ * process's view of its own connection, so it lives in memory: a restart of the service starts over.
  */
 export class ConnectionWatchdog extends EventEmitter {
   private pendingCheck?: Promise<void>;
@@ -136,7 +136,7 @@ export class ConnectionWatchdog extends EventEmitter {
   // The record describes the exit that failed, so it is taken before Surfshark moves to another city.
   // With Surfshark on, a dead exit is fixed by moving to another city instead of waiting it out.
   private async recordFailureAndRotateVpn(problem: string): Promise<void> {
-    await this.connectionFailureLog.recordIfNameResolutionFailure({ source: FAILURE_SOURCE, problem });
+    await this.connectionFailureLog.record({ source: FAILURE_SOURCE, problem });
     await this.tryRotateVpn();
   }
 
@@ -193,23 +193,43 @@ export class ConnectionWatchdog extends EventEmitter {
   }
 
   private async getProblem(): Promise<string | undefined> {
-    return (await this.getNameResolutionProblem()) ?? (await this.getReachabilityProblem());
+    const registryProblem = await this.getRegistryProblem();
+    if (!registryProblem) {
+      return undefined;
+    }
+    return (await this.getNameResolutionProblem()) ?? (await this.getReachabilityProblem()) ?? registryProblem;
+  }
+
+  // The Registry itself is the connection that matters: a slow name server is not an outage when the site still answers.
+  // Any response — even the Registry's own "unable to verify" block page — means the exit reaches it, so the lookups may go ahead.
+  private async getRegistryProblem(): Promise<string | undefined> {
+    const abortController = new AbortController();
+    const timeout = setTimeout(() => abortController.abort(), this.config.connectionSlowMilliseconds);
+    try {
+      const response = await fetch(REGISTRY_URL, { signal: abortController.signal, redirect: 'manual' });
+      await response.body?.cancel();
+      return undefined;
+    } catch (error) {
+      if (abortController.signal.aborted) {
+        return `no answer from the Registry in ${Math.round(this.config.connectionSlowMilliseconds / 1000)} s`;
+      }
+      const failure = error as FetchFailure;
+      return `the Registry is not reachable (${failure.cause?.code ?? failure.message})`;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   // Asks the name servers directly: the system's own cache would keep answering for a while after they stop.
+  // A slow answer is not a failure — only an answer that never comes is.
   private async getNameResolutionProblem(): Promise<string | undefined> {
     const resolver = new dns.Resolver({ timeout: NAME_SERVER_TIMEOUT_MILLISECONDS, tries: 1 });
-    const startedAt = Date.now();
     try {
       await resolver.resolve4(REGISTRY_HOST);
+      return undefined;
     } catch (error) {
       return `${REGISTRY_HOST} does not resolve (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`;
     }
-    const elapsedMilliseconds = Date.now() - startedAt;
-    if (elapsedMilliseconds > NAME_RESOLUTION_LIMIT_MILLISECONDS) {
-      return `${REGISTRY_HOST} took ${Math.round(elapsedMilliseconds / 1000)} s to resolve`;
-    }
-    return undefined;
   }
 
   private async getReachabilityProblem(): Promise<string | undefined> {

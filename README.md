@@ -18,7 +18,7 @@ The NY Registry sometimes refuses the request ("We were unable to verify your re
 PC's name resolution dies through the current Surfshark exit. When that happens the service
 rotates the Surfshark VPN to the next US city and retries the lookup, until one works:
 
-- `scripts/service/connectionWatchdog.ts` — on a DNS/connection outage, rotates Surfshark and
+- `scripts/service/connectionWatchdog.ts` — when the Registry stops answering, rotates Surfshark and
   rechecks instead of just waiting.
 - `scripts/service/registryNyLookup.ts` — on a site block or DNS/network error during a lookup,
   rotates Surfshark and retries with a fresh browser.
@@ -39,16 +39,18 @@ Configuration (all optional; see `ecosystem.config.example.js`):
 | `SURFSHARK_SETTLE_SECONDS` | `8` | How long to wait for the new tunnel to come up. |
 | `SURFSHARK_PS_PATH` | — | External `.ps1` to override the embedded script (for tuning). |
 
-## Name resolution failures
+## Connection failures
 
-Each time the Registry's name does not resolve (in the connection check or in the middle of a lookup),
+Each time the connection check or a lookup cannot reach the Registry,
 `scripts/service/connectionFailureLog.ts` takes a snapshot of the PC's connection before the VPN moves
 and appends it to `output/logs/connection-failures-<New York day>.log`: date and time, Surfshark city,
 public IP and its location, name servers and what each one answers, network adapters, and the answer
 (status and headers) of a request to the Registry and to a neutral address.
 
-The same goes to Slack as one alert, at most one every 5 minutes. With name resolution down Slack is
-out of reach too, so the alert waits in memory and goes out once `slack.com` resolves again.
+The connection check probes the Registry itself (an HTTP request to `home.action`), not just name
+resolution: a name server that answers slowly is not an outage while the site still responds. The same
+goes to Slack as one alert, at most one every 5 minutes. With the connection down Slack is out of reach
+too, so the alert waits in memory and goes out once `slack.com` resolves again.
 
 ### Testing the city switch by hand
 
@@ -69,4 +71,18 @@ needed):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\service\surfshark-switch.ps1 -City "New York" -Discover
+```
+
+## Reachability check
+
+`GET /reach` answers only whether the Registry answers right now, from a request the endpoint
+makes itself. It touches nothing else: no watchdog, no VPN move, no connection-failure log.
+It takes the `x-api-key` header, like `/stats`.
+
+```json
+// reachable
+{ "url": "https://healthapps.health.ny.gov/...", "reachable": true, "status": 200, "milliseconds": 1234 }
+
+// not reachable
+{ "url": "https://healthapps.health.ny.gov/...", "reachable": false, "error": "no answer in 10 s", "milliseconds": 10000 }
 ```

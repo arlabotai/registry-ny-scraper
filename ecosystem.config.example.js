@@ -35,7 +35,7 @@ module.exports = {
         SENTRY_DSN: '',
         SLACK_TOKEN: '',
         SLACK_CHANNEL: '#local-pc-errors',
-        // No answer from the internet in this many seconds counts as no connection: the lookups stop until it is back.
+        // No answer from the Registry in this many seconds counts as no connection: the lookups stop until it is back.
         CONNECTION_SLOW_SECONDS: '15',
         // Surfshark: when the Registry blocks the exit or the name stops resolving, the service moves the VPN to
         // the next US city and retries. Turn off with SURFSHARK_ENABLED=false when Surfshark is not on this PC.

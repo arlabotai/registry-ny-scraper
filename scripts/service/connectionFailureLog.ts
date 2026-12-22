@@ -13,7 +13,7 @@ const SERVICE_NAME = 'Registry NY';
 const ALL_TENANTS = 'all';
 const LOG_DIRECTORY = path.join(OUTPUT_DIR, 'logs');
 const LOG_FILE_PREFIX = 'connection-failures';
-const NAME_RESOLUTION_FAILURE = /(ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_DNS_|ENOTFOUND|EAI_AGAIN|does not resolve|unable to resolve|took \d+ s to resolve)/i;
+const NAME_RESOLUTION_FAILURE = /(ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_DNS_|ENOTFOUND|EAI_AGAIN|does not resolve|unable to resolve)/i;
 const SLACK_HOST = 'slack.com';
 const SLACK_HOST_LIMIT_MILLISECONDS = 5_000;
 // A lookup that goes through every city fails once per city: Slack gets one alert for the lot, the file keeps each one.
@@ -38,8 +38,8 @@ interface RecordedFailure {
 }
 
 /**
- * Keeps what the PC's connection looked like each time the Registry's name did not resolve: a block in the day's file under
- * output/logs, and an alert in Slack. With name resolution down Slack is out of reach too, so the alerts wait in memory for
+ * Keeps what the PC's connection looked like each time it could not reach the Registry: a block in the day's file under
+ * output/logs, and an alert in Slack. With the connection down Slack is out of reach too, so the alerts wait in memory for
  * the connection to come back; the file is the record that survives a restart.
  */
 export class ConnectionFailureLog {
@@ -50,10 +50,7 @@ export class ConnectionFailureLog {
   constructor(private readonly config: ServiceConfig, private readonly diagnostics: ConnectionDiagnostics) {}
 
   /** Call it before the VPN moves: the snapshot describes the exit that failed. Never rejects. */
-  public async recordIfNameResolutionFailure(failure: ConnectionFailure): Promise<void> {
-    if (!NAME_RESOLUTION_FAILURE.test(failure.problem)) {
-      return;
-    }
+  public async record(failure: ConnectionFailure): Promise<void> {
     try {
       const snapshot = await this.diagnostics.getSnapshot();
       const recorded: RecordedFailure = { failure, snapshot, logFile: this.getLogFile(snapshot) };
@@ -67,6 +64,14 @@ export class ConnectionFailureLog {
     } catch (error) {
       console.error(`${LOG_PREFIX} the connection failure was not recorded: ${(error as Error).message}`);
     }
+  }
+
+  /** The lookup meets every kind of error: only a name-resolution failure deserves a snapshot, so the rest are dropped. */
+  public async recordIfNameResolutionFailure(failure: ConnectionFailure): Promise<void> {
+    if (!NAME_RESOLUTION_FAILURE.test(failure.problem)) {
+      return;
+    }
+    await this.record(failure);
   }
 
   public stop(): void {
@@ -122,7 +127,7 @@ export class ConnectionFailureLog {
       listed.push(`• and ${failures.length - MAX_FAILURES_LISTED} more, all of them in the file`);
     }
     const detail = JSON.stringify(failures[0], null, 2).slice(0, MAX_DETAIL_CHARACTERS);
-    return [`${SERVICE_NAME}: the Registry's name did not resolve`, ...listed, 'First failure in full:', `\`\`\`\n${detail}\n\`\`\``].join('\n');
+    return [`${SERVICE_NAME}: the PC could not reach the Registry`, ...listed, 'First failure in full:', `\`\`\`\n${detail}\n\`\`\``].join('\n');
   }
 
   private getAlertFields(failures: RecordedFailure[]): Record<string, string | number> {
