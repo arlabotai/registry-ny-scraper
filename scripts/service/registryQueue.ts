@@ -109,7 +109,7 @@ export class RegistryQueue {
 
   private async process(job: Job<RegistryJobData>): Promise<void> {
     const { tenant, webhook } = job.data;
-    const { ticketId } = job.data.data;
+    const { ticketId, number: registryNumber } = job.data.data;
     console.log(`${LOG_PREFIX} job ${job.id} started: ${tenant}, ticket ${ticketId}, attempt ${job.attemptsMade}.`);
     try {
       // With no connection every lookup the worker takes is held here, so the worker fills up and the rest stay in the queue.
@@ -118,7 +118,7 @@ export class RegistryQueue {
       const output = await this.getDeliverableOutput(job);
       await this.webhookSender.send(webhook, { result: output });
       const millisecondsSinceRequested = Date.now() - job.timestamp;
-      await this.stats.addFinished({ tenant, ticketId, jobId: String(job.id) }, millisecondsSinceRequested);
+      await this.stats.addFinished({ tenant, ticketId, registryNumber, jobId: String(job.id) }, millisecondsSinceRequested);
       console.log(`${LOG_PREFIX} job ${job.id} done: ${tenant}, ticket ${ticketId}${output.data.error ? `, answered "${output.data.error}"` : ''}.`);
     } catch (error) {
       throw this.failureReporter.getTaggedFailure(error as TaggedFailure | string, job.data);
@@ -154,7 +154,7 @@ export class RegistryQueue {
       return;
     }
     const { tenant, webhook, stage, method } = job.data;
-    const { ticketId } = job.data.data;
+    const { ticketId, number: registryNumber } = job.data.data;
     const isLastAttempt = Boolean(job.finishedOn);
     console.error(`${LOG_PREFIX} job ${job.id} failed${isLastAttempt ? ' for good' : ', it will be retried'}: ${tenant}, ticket ${ticketId}: ${failure.message}`);
     if (!isLastAttempt) {
@@ -169,7 +169,7 @@ export class RegistryQueue {
       arlaNotified = false;
       console.error(`${LOG_PREFIX} job ${job.id}: the failure was not delivered to the webhook: ${(error as Error).message}`);
     }
-    await this.failureReporter.report({ error: failure, tenant, ticketId, stage, method, jobId: job.id, arlaNotified });
+    await this.failureReporter.report({ error: failure, tenant, ticketId, registryNumber, stage, method, jobId: job.id, arlaNotified });
   }
 
   private getRunId(jobData: RegistryJobData): string {

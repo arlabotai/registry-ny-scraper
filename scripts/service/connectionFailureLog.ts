@@ -28,6 +28,7 @@ export interface ConnectionFailure {
   source: string;
   problem: string;
   ticketId?: string;
+  registryNumber?: string;
   attempt?: number;
 }
 
@@ -140,6 +141,7 @@ export class ConnectionFailureLog {
       Problem: failure.problem,
       'Seen by': failure.source,
       Ticket: failure.ticketId ?? 'none',
+      'Registry number': failure.registryNumber ?? 'none',
       'New York time': `${snapshot.newYorkDay} ${snapshot.newYorkTime}`,
       'VPN city': this.getVpnCity(snapshot),
       'Public IP': publicAddress.ip ?? UNKNOWN,
@@ -152,7 +154,9 @@ export class ConnectionFailureLog {
 
   private getSummaryLine(recorded: RecordedFailure): string {
     const { failure, snapshot } = recorded;
-    const seenBy = failure.ticketId ? `${failure.source}, ticket ${failure.ticketId}, attempt ${failure.attempt ?? 1}` : failure.source;
+    const seenBy = failure.ticketId
+      ? `${failure.source}, ticket ${failure.ticketId}, registry number ${failure.registryNumber ?? UNKNOWN}, attempt ${failure.attempt ?? 1}`
+      : failure.source;
     return [
       `${snapshot.newYorkDay} ${snapshot.newYorkTime} New York`,
       `VPN city: ${this.getVpnCity(snapshot)}`,

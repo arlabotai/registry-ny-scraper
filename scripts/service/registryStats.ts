@@ -13,6 +13,8 @@ const REPORT_CLAIM_EXPIRY_SECONDS = 7 * 24 * 60 * 60;
 export interface FinishedLookup {
   tenant: string;
   ticketId: string;
+  // Missing on the lookups counted before the number was kept.
+  registryNumber?: string;
   jobId: string;
 }
 

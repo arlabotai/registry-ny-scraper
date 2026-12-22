@@ -11,6 +11,7 @@ export interface ServiceFailure {
   error: Error;
   tenant: string;
   ticketId: string;
+  registryNumber: string;
   stage: string;
   method: string;
   jobId?: string;
@@ -63,12 +64,13 @@ export class FailureReporter {
 
   // Only ids go out: the job's data and the Registry's answer carry names and are never attached.
   public async report(failure: ServiceFailure): Promise<void> {
-    const { error, tenant, ticketId, stage, method, jobId, arlaNotified } = failure;
+    const { error, tenant, ticketId, registryNumber, stage, method, jobId, arlaNotified } = failure;
     await new Slack(tenant).error(
       `${SERVICE_NAME} failed: ${error.message}`,
       {
         Service: SERVICE_NAME,
         Ticket: ticketId,
+        'Registry number': registryNumber,
         Stage: `${stage} (${method})`,
         Job: jobId ?? 'unknown',
         'Arla notified': arlaNotified ? 'yes' : 'no',

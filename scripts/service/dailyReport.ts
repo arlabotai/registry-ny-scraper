@@ -77,7 +77,9 @@ export class DailyReport {
     if (!lookup) {
       return NO_DATA;
     }
-    return `${this.getReadableDuration(lookup.score)} (${lookup.value.tenant}, ticket ${lookup.value.ticketId})`;
+    const { tenant, ticketId, registryNumber } = lookup.value;
+    const registryNumberNote = registryNumber ? `, registry number ${registryNumber}` : '';
+    return `${this.getReadableDuration(lookup.score)} (${tenant}, ticket ${ticketId}${registryNumberNote})`;
   }
 
   private getReadableDuration(milliseconds: number): string {

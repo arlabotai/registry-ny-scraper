@@ -87,6 +87,7 @@ export class RegistryNyLookup {
           source: FAILURE_SOURCE,
           problem: getErrorMessage(error),
           ticketId: input.ticketId,
+          registryNumber: input.number,
           attempt: attempt + 1,
         });
         if (!this.isVpnWorthyError(error)) {
