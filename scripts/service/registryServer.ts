@@ -90,13 +90,11 @@ export class RegistryServer {
     if (!this.isAuthorized(request)) {
       throw new RequestError(401, 'Unauthorized');
     }
-    // Refused, not queued: arla then leaves the stage as it was instead of showing a lookup in progress that is not running.
-    if (this.connectionWatchdog.getIsDown()) {
-      throw new RequestError(503, 'The lookup service has no internet connection right now.');
-    }
     const jobData = this.getJobData(await this.getBody(request));
     const jobId = await this.queue.add(jobData);
-    console.log(`${LOG_PREFIX} job ${jobId} queued: ${jobData.tenant}, ticket ${jobData.data.ticketId}.`);
+    // Taken with the connection down too: the lookup waits in the queue and runs once it is back, so arla does not have to ask again.
+    const waitingNote = this.connectionWatchdog.getIsDown() ? ' It waits for the connection to come back.' : '';
+    console.log(`${LOG_PREFIX} job ${jobId} queued: ${jobData.tenant}, ticket ${jobData.data.ticketId}.${waitingNote}`);
     this.send(response, 202, { jobId });
   }
 
